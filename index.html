@@ -1,0 +1,512 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Anime Fighter - Direct Edition</title>
+
+<style>
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    background: #080b17;
+    color: white;
+    font-family: Arial, sans-serif;
+    overflow: hidden;
+}
+
+#game {
+    width: 100vw;
+    height: 100vh;
+    display: block;
+}
+
+.hud {
+    position: absolute;
+    top: 20px;
+    left: 5%;
+    right: 5%;
+    display: flex;
+    justify-content: space-between;
+    gap: 20px;
+    pointer-events: none;
+}
+
+.fighter {
+    width: 40%;
+}
+
+.name {
+    font-size: 18px;
+    font-weight: bold;
+    margin-bottom: 8px;
+}
+
+.health {
+    height: 17px;
+    background: #333;
+    border: 2px solid white;
+    border-radius: 10px;
+    overflow: hidden;
+}
+
+.fill {
+    height: 100%;
+    width: 100%;
+    background: linear-gradient(90deg, #00e676, #aaff00);
+    transition: width .2s;
+}
+
+#enemyHealth {
+    background: linear-gradient(90deg, #ff1744, #ff9100);
+}
+
+#status {
+    position: absolute;
+    top: 105px;
+    width: 100%;
+    text-align: center;
+    font-size: 16px;
+    color: #ffe082;
+    pointer-events: none;
+}
+
+.controls {
+    position: absolute;
+    bottom: 22px;
+    left: 0;
+    width: 100%;
+    display: flex;
+    justify-content: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+button {
+    background: #182444;
+    color: white;
+    border: 1px solid #5475bb;
+    border-radius: 10px;
+    padding: 13px 19px;
+    font-weight: bold;
+    cursor: pointer;
+    font-size: 14px;
+}
+
+button:active {
+    background: #345bb0;
+    transform: scale(.95);
+}
+
+#restart {
+    position: absolute;
+    top: 145px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: none;
+    background: #d32f2f;
+}
+
+#timer {
+    font-size: 25px;
+    font-weight: bold;
+}
+
+@media(max-width:600px) {
+    .name { font-size: 13px; }
+    button { padding: 12px; }
+}
+</style>
+</head>
+
+<body>
+
+<div class="hud">
+    <div class="fighter">
+        <div class="name">SHADOW WARRIOR</div>
+        <div class="health"><div class="fill" id="playerHealth"></div></div>
+    </div>
+
+    <div id="timer">99</div>
+
+    <div class="fighter">
+        <div class="name" style="text-align:right">DARK RONIN (AI)</div>
+        <div class="health">
+            <div class="fill" id="enemyHealth"></div>
+        </div>
+    </div>
+</div>
+
+<div id="status">FIGHT!</div>
+<button id="restart" onclick="restartGame()">PLAY AGAIN</button>
+
+<canvas id="game"></canvas>
+
+<div class="controls">
+    <button id="left">◀ LEFT</button>
+    <button id="right">RIGHT ▶</button>
+    <button id="jump">JUMP</button>
+    <button id="punch">PUNCH</button>
+    <button id="kick">KICK</button>
+    <button id="block">BLOCK</button>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+<script>
+const canvas = document.getElementById("game");
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x080b19);
+scene.fog = new THREE.Fog(0x080b19, 15, 35);
+
+const camera = new THREE.PerspectiveCamera(
+    45, window.innerWidth/window.innerHeight, 0.1, 100
+);
+camera.position.set(0, 6, 13);
+camera.lookAt(0, 1.5, 0);
+
+const renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: true
+});
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+scene.add(new THREE.HemisphereLight(0x91baff, 0x24132e, 2));
+
+const light = new THREE.DirectionalLight(0xffffff, 2.5);
+light.position.set(-5, 10, 7);
+light.castShadow = true;
+scene.add(light);
+
+// ARENA
+const floor = new THREE.Mesh(
+    new THREE.BoxGeometry(16, .5, 8),
+    new THREE.MeshStandardMaterial({
+        color: 0x202b48,
+        metalness: .5,
+        roughness: .5
+    })
+);
+floor.position.y = -.3;
+floor.receiveShadow = true;
+scene.add(floor);
+
+const grid = new THREE.GridHelper(16, 24, 0x29b6f6, 0x34415e);
+grid.position.y = -.04;
+scene.add(grid);
+
+// ARENA LIGHTS
+for(let i=0;i<4;i++){
+    const glow = new THREE.PointLight(
+        i%2 ? 0xff1744 : 0x2979ff, 3, 12
+    );
+    glow.position.set(i<2?-7:7, 4, i%2?-3:3);
+    scene.add(glow);
+}
+
+// CHARACTER CREATION
+function createFighter(color, accent, x, direction) {
+    const group = new THREE.Group();
+    group.position.x = x;
+    scene.add(group);
+
+    const skin = new THREE.MeshStandardMaterial({color});
+    const clothes = new THREE.MeshStandardMaterial({
+        color: accent,
+        metalness: .25,
+        roughness: .4
+    });
+
+    function part(geometry, material, x,y,z) {
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.position.set(x,y,z);
+        mesh.castShadow = true;
+        group.add(mesh);
+        return mesh;
+    }
+
+    const body = part(
+        new THREE.CylinderGeometry(.38,.48,.9,10),
+        clothes,0,1.25,0
+    );
+
+    const head = part(
+        new THREE.SphereGeometry(.32,16,16),
+        skin,0,1.95,0
+    );
+
+    const hair = part(
+        new THREE.SphereGeometry(.35,12,10),
+        clothes,0,2.12,0
+    );
+    hair.scale.set(1.1,.65,1);
+
+    const arms = [];
+    for(let side of [-1,1]){
+        const arm = part(
+            new THREE.BoxGeometry(.2,.75,.23),
+            skin,side*.48,1.3,0
+        );
+        arms.push(arm);
+    }
+
+    const legs = [];
+    for(let side of [-1,1]){
+        const leg = part(
+            new THREE.BoxGeometry(.25,.7,.3),
+            clothes,side*.2,.45,0
+        );
+        legs.push(leg);
+    }
+
+    const belt = part(
+        new THREE.BoxGeometry(.85,.12,.45),
+        new THREE.MeshStandardMaterial({color:0xffd54f}),
+        0,.82,0
+    );
+
+    group.rotation.y = direction;
+
+    return {
+        group, arms, legs, body, head,
+        health:100,
+        blocking:false,
+        cooldown:0,
+        attack:0,
+        jumping:false,
+        velocity:0
+    };
+}
+
+const player = createFighter(0xffc6a0,0x1769ff,-3,Math.PI/2);
+const enemy = createFighter(0xe0b0ff,0x9c174b,3,-Math.PI/2);
+
+// GAME VARIABLES
+let keys = {};
+let playerHealth = 100;
+let enemyHealth = 100;
+let time = 99;
+let gameOver = false;
+let playerScore = 0;
+let enemyScore = 0;
+let clock = new THREE.Clock();
+
+const status = document.getElementById("status");
+
+function updateHealth(){
+    document.getElementById("playerHealth").style.width =
+        playerHealth+"%";
+    document.getElementById("enemyHealth").style.width =
+        enemyHealth+"%";
+}
+
+// BUTTON CONTROLS
+function holdButton(id,key){
+    const btn = document.getElementById(id);
+    btn.addEventListener("pointerdown",e=>{
+        e.preventDefault();
+        keys[key]=true;
+    });
+    ["pointerup","pointerleave","pointercancel"].forEach(event=>{
+        btn.addEventListener(event,()=>{
+            keys[key]=false;
+        });
+    });
+}
+
+holdButton("left","left");
+holdButton("right","right");
+holdButton("block","block");
+
+document.getElementById("jump").onclick=()=>jump(player);
+document.getElementById("punch").onclick=()=>attack(player,enemy,10);
+document.getElementById("kick").onclick=()=>attack(player,enemy,16);
+
+window.addEventListener("keydown",e=>{
+    const k=e.key.toLowerCase();
+    keys[k]=true;
+
+    if(k===" " && !e.repeat) jump(player);
+    if(k==="j" && !e.repeat) attack(player,enemy,10);
+    if(k==="k" && !e.repeat) attack(player,enemy,16);
+});
+
+window.addEventListener("keyup",e=>{
+    keys[e.key.toLowerCase()]=false;
+});
+
+// MOVEMENT AND JUMP
+function jump(fighter){
+    if(!gameOver && !fighter.jumping){
+        fighter.velocity=.18;
+        fighter.jumping=true;
+    }
+}
+
+function attack(attacker,target,damage){
+    if(gameOver || attacker.cooldown>0) return;
+
+    const distance=Math.abs(
+        attacker.group.position.x-target.group.position.x
+    );
+
+    if(distance<2.2){
+        attacker.attack=.25;
+        attacker.cooldown=.55;
+
+        if(!target.blocking){
+            if(target===enemy){
+                enemyHealth=Math.max(0,enemyHealth-damage);
+            }else{
+                playerHealth=Math.max(0,playerHealth-damage);
+            }
+            target.group.position.x +=
+                attacker===player ? .18 : -.18;
+            updateHealth();
+        }
+    }
+}
+
+// AI BOT
+function botAttack(){
+    const distance=Math.abs(
+        player.group.position.x-enemy.group.position.x
+    );
+
+    if(distance>1.5){
+        enemy.group.position.x +=
+            player.group.position.x>enemy.group.position.x
+            ? .018 : -.018;
+    }else if(enemy.cooldown<=0){
+        attack(enemy,player,9);
+    }
+
+    enemy.blocking=Math.random()<.012;
+}
+
+// ANIMATIONS
+function animateFighter(fighter,delta){
+    if(fighter.cooldown>0)
+        fighter.cooldown-=delta;
+
+    if(fighter.attack>0){
+        fighter.attack-=delta;
+        fighter.arms[1].rotation.z=-1.4;
+    }else{
+        fighter.arms[1].rotation.z=0;
+    }
+
+    if(fighter.jumping){
+        fighter.group.position.y+=fighter.velocity;
+        fighter.velocity-=.009;
+
+        if(fighter.group.position.y<=0){
+            fighter.group.position.y=0;
+            fighter.jumping=false;
+        }
+    }
+
+    fighter.blocking=fighter===player
+        ? !!keys.block
+        : fighter.blocking;
+
+    if(fighter.blocking){
+        fighter.arms[0].rotation.z=-.9;
+        fighter.arms[1].rotation.z=.9;
+    }else if(fighter.attack<=0){
+        fighter.arms[0].rotation.z=0;
+        if(fighter.cooldown<=0) fighter.arms[1].rotation.z=0;
+    }
+
+    fighter.legs[0].rotation.x=
+        Math.sin(clock.elapsedTime*8)*.12;
+    fighter.legs[1].rotation.x=
+        -Math.sin(clock.elapsedTime*8)*.12;
+}
+
+// GAME LOOP
+function finishGame(message){
+    gameOver=true;
+    status.innerText=message;
+    document.getElementById("restart").style.display="block";
+}
+
+function restartGame(){
+    playerHealth=100;
+    enemyHealth=100;
+    time=99;
+    gameOver=false;
+
+    player.group.position.set(-3,0,0);
+    enemy.group.position.set(3,0,0);
+
+    player.cooldown=0;
+    enemy.cooldown=0;
+    player.attack=0;
+    enemy.attack=0;
+
+    updateHealth();
+    document.getElementById("timer").innerText=99;
+    document.getElementById("restart").style.display="none";
+    status.innerText="FIGHT!";
+}
+
+function animate(){
+    requestAnimationFrame(animate);
+
+    const delta=Math.min(clock.getDelta(),.05);
+
+    if(!gameOver){
+        if(keys.left || keys.a)
+            player.group.position.x-=.07;
+        if(keys.right || keys.d)
+            player.group.position.x+=.07;
+
+        player.group.position.x=Math.max(-7,
+            Math.min(7,player.group.position.x));
+
+        botAttack();
+
+        animateFighter(player,delta);
+        animateFighter(enemy,delta);
+
+        time-=delta;
+        document.getElementById("timer").innerText=
+            Math.ceil(time);
+
+        if(playerHealth<=0){
+            finishGame("YOU LOSE!");
+        }else if(enemyHealth<=0){
+            finishGame("YOU WIN!");
+        }else if(time<=0){
+            finishGame(
+                playerHealth>=enemyHealth
+                ?"YOU WIN!":"TIME UP - YOU LOSE!"
+            );
+        }
+    }
+
+    renderer.render(scene,camera);
+}
+
+animate();
+
+// RESPONSIVE
+window.addEventListener("resize",()=>{
+    camera.aspect=window.innerWidth/window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth,window.innerHeight);
+});
+</script>
+
+</body>
+</html>
